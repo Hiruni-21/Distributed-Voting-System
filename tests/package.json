@@ -1,0 +1,14 @@
+{
+  "name": "distributed-voting-system-tests",
+  "version": "1.0.0",
+  "description": "Integration tests for the Distributed Voting System. Kept separate from microservice packages so test tooling never ships in production Docker images.",
+  "private": true,
+  "scripts": {
+    "test": "node test_flow_real.js",
+    "test:legacy": "node test_flow.js"
+  },
+  "dependencies": {
+    "mongodb-memory-server": "^11.2.0",
+    "supertest": "^7.2.2"
+  }
+}

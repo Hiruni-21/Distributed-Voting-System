@@ -13,6 +13,7 @@ services:
     container_name: auth-service
     ports:
       - "4000:4000"
+    env_file: .env
     depends_on:
       - mongo
 
@@ -21,6 +22,7 @@ services:
     container_name: voting-primary
     ports:
       - "5000:5000"
+    env_file: .env
     depends_on:
       - mongo
 
@@ -29,6 +31,7 @@ services:
     container_name: voting-backup
     ports:
       - "5001:5000"
+    env_file: .env
     depends_on:
       - mongo
 
