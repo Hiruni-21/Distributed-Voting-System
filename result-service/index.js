@@ -2,9 +2,11 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const helmet = require("helmet");
+const requestLogger = require("./middleware/requestLogger");
 const resultRoutes = require("./routes/resultRoutes");
 
 const app = express();
+app.use(requestLogger);
 app.use(helmet());
 app.use(cors({ origin: ["http://localhost:3000", "http://127.0.0.1:3000"] }));
 app.use("/api", resultRoutes);

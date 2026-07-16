@@ -2,8 +2,10 @@ const express = require("express");
 const axios = require("axios");
 const cors = require("cors");
 const helmet = require("helmet");
+const requestLogger = require("./middleware/requestLogger");
 
 const app = express();
+app.use(requestLogger);
 app.use(helmet());
 app.use(cors({ origin: ["http://localhost:3000", "http://127.0.0.1:3000"] }));
 app.use(express.json());

@@ -3,9 +3,11 @@ const mongoose = require("mongoose");
 const cors = require("cors");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
+const requestLogger = require("./middleware/requestLogger");
 const authRoutes = require("./routes/authRoutes");
 
 const app = express();
+app.use(requestLogger);
 
 app.use(helmet());
 
