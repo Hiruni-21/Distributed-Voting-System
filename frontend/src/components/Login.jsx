@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { login } from "../services/api";
 import { validateEmail, validatePassword } from "../utils/validation";
 
-export default function Login({ setToken, setRole }) {
+export default function Login({ setToken, setRole, onShowRegister }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [touched, setTouched] = useState({ email: false, password: false });
@@ -98,6 +98,21 @@ export default function Login({ setToken, setRole }) {
       >
         Login
       </button>
+
+      {/* Toggle to Register */}
+      {typeof onShowRegister === "function" && (
+        <p style={styles.toggleText}>
+          Don't have an account?{" "}
+          <button
+            id="switch-to-register"
+            type="button"
+            onClick={onShowRegister}
+            style={styles.toggleLink}
+          >
+            Register
+          </button>
+        </p>
+      )}
     </form>
   );
 }
@@ -113,5 +128,19 @@ const styles = {
     color: "#d32f2f",
     fontSize: "0.85rem",
     marginBottom: "8px",
+  },
+  toggleText: {
+    marginTop: "12px",
+    fontSize: "0.85rem",
+    textAlign: "center",
+  },
+  toggleLink: {
+    background: "none",
+    border: "none",
+    color: "#1565c0",
+    cursor: "pointer",
+    padding: 0,
+    fontSize: "inherit",
+    textDecoration: "underline",
   },
 };
