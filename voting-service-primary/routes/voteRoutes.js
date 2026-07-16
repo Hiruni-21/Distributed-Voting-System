@@ -4,7 +4,7 @@ const auth = require("../middleware/authMiddleware");
 
 const router = express.Router();
 
-router.post("/vote", auth, async (req, res) => {
+router.post("/vote", auth, async (req, res, next) => {
   try {
     if (req.user.role !== "VOTER") {
       return res.status(403).send("Only voters can vote");
@@ -22,7 +22,7 @@ router.post("/vote", auth, async (req, res) => {
     if (err.code === 11000) {
       res.status(409).send("You have already voted");
     } else {
-      res.status(500).send("Voting service error");
+      next(err);
     }
   }
 });
