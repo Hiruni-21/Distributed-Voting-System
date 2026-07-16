@@ -1,8 +1,14 @@
 const express = require("express");
 const axios = require("axios");
+const cors = require("cors");
+const helmet = require("helmet");
 
 const app = express();
+app.use(helmet());
+app.use(cors({ origin: ["http://localhost:3000", "http://127.0.0.1:3000"] }));
 app.use(express.json());
+
+app.get("/health", (req, res) => res.json({ status: "ok", service: "watchdog-service" }));
 
 const PRIMARY = "http://voting-primary:5000";
 const BACKUP = "http://voting-backup:5000";

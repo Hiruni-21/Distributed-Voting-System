@@ -1,8 +1,12 @@
 const express = require("express");
 const mongoose = require("mongoose");
+const cors = require("cors");
+const helmet = require("helmet");
 const voteRoutes = require("./routes/voteRoutes");
 
 const app = express();
+app.use(helmet());
+app.use(cors({ origin: ["http://localhost:3000", "http://127.0.0.1:3000"] }));
 app.use(express.json());
 
 app.use("/votes", voteRoutes);

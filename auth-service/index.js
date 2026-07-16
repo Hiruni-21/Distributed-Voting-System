@@ -1,9 +1,12 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
+const helmet = require("helmet");
 const authRoutes = require("./routes/authRoutes");
 
 const app = express();
+
+app.use(helmet());
 
 // Allow the React dev-server (and any future origins) to call this service
 app.use(cors({
@@ -14,6 +17,9 @@ app.use(cors({
 
 app.use(express.json());
 app.use("/auth", authRoutes);
+
+// Liveness probe
+app.get("/health", (req, res) => res.json({ status: "ok", service: "auth-service" }));
 
 // Centralized error handler — must be last
 // eslint-disable-next-line no-unused-vars
