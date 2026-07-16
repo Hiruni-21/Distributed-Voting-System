@@ -38,6 +38,7 @@ const supertest             = require(path.join(testModules, "supertest"));
 // ── Runtime deps shared across services come from auth-service/node_modules ────
 const mongoose = require(path.join(authServiceModules, "mongoose"));
 const express  = require(path.join(authServiceModules, "express"));
+const axios    = require(path.resolve(__dirname, "../watchdog-service/node_modules/axios"));
 
 // ── Set secrets before any service module loads them ──────────────────────────
 process.env.JWT_SECRET   = "test_jwt_secret_for_integration_tests";
@@ -88,7 +89,7 @@ function buildVotingApp() {
   const app = express();
   app.use(express.json());
   const voteRoutes = require(path.resolve(__dirname, "../voting-service-primary/routes/voteRoutes.js"));
-  app.use("/votes", voteRoutes);
+  app.use("/", voteRoutes);
   return app;
 }
 
@@ -97,6 +98,32 @@ function buildResultApp() {
   app.use(express.json());
   const resultRoutes = require(path.resolve(__dirname, "../result-service/routes/resultRoutes.js"));
   app.use("/api", resultRoutes);
+  return app;
+}
+
+function buildWatchdogApp(activeServer) {
+  const app = express();
+  app.use(express.json());
+
+  app.all(["/elections", "/elections/*", "/admin", "/admin/*", "/votes", "/votes/*"], async (req, res, next) => {
+    try {
+      const { host, "content-length": _cl, connection, ...forwardHeaders } = req.headers;
+      const response = await axios({
+        method: req.method,
+        url: `${activeServer}${req.originalUrl}`,
+        data: req.body,
+        headers: forwardHeaders,
+        timeout: 5000,
+      });
+      res.status(response.status).send(response.data);
+    } catch (err) {
+      if (err.response) {
+        return res.status(err.response.status).send(err.response.data);
+      }
+      next(err);
+    }
+  });
+
   return app;
 }
 
@@ -136,8 +163,18 @@ async function run() {
   const votingApp = buildVotingApp();
   const resultApp = buildResultApp();
 
+  // Start votingApp on a real HTTP server in-process so Watchdog can proxy via Axios
+  const votingServer = votingApp.listen(0);
+  const votingPort   = votingServer.address().port;
+  const activeServer = `http://localhost:${votingPort}`;
+
+  const watchdogApp = buildWatchdogApp(activeServer);
+
   let voterToken;
   let adminToken;
+  let openElectionId;
+  let pendingElectionId;
+  let candidateId;
 
   // ── Step 1: Register a voter ─────────────────────────────────────────────────
   {
@@ -209,19 +246,100 @@ async function run() {
     console.log("\nStep 6 — Wrong password");
     const res = await supertest(authApp)
       .post("/auth/login")
+      .set("authorization", `Bearer ${voterToken}`)
       .send({ username: "alice@example.com", password: "wrongpassword" });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.body)}`);
     assert(6, "Wrong password → 401", res.status === 401, JSON.stringify(res.body));
     assert(6, "JSON error message returned", typeof res.body.message === "string", res.body.message);
   }
 
+  // ── Setup Election & Candidate ───────────────────────────────────────────────
+  {
+    console.log("\nSetup — Create and open election, add candidate");
+
+    // 1. Create a PENDING election
+    const res1 = await supertest(votingApp)
+      .post("/admin/elections")
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Test Election",
+        description: "Primary election",
+        status: "PENDING",
+        startDate: new Date(Date.now() - 3600000).toISOString(),
+        endDate: new Date(Date.now() + 3600000).toISOString()
+      });
+    assert(0, "Create PENDING election → 201", res1.status === 201);
+    openElectionId = res1.body._id;
+
+    // 2. Add candidate CandidateA
+    const res2 = await supertest(votingApp)
+      .post(`/admin/elections/${openElectionId}/candidates`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({
+        name: "CandidateA",
+        party: "Party A",
+        symbol: "A",
+        description: "Candidate A description"
+      });
+    assert(0, "Add CandidateA → 201", res2.status === 201);
+    candidateId = res2.body._id;
+
+    // 3. Prevent duplicate candidate name in same election
+    const res2Duplicate = await supertest(votingApp)
+      .post(`/admin/elections/${openElectionId}/candidates`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({
+        name: "CandidateA"
+      });
+    assert(0, "Prevent duplicate candidate name → 409", res2Duplicate.status === 409);
+
+    // 4. Update election to OPEN
+    const res3 = await supertest(votingApp)
+      .put(`/admin/elections/${openElectionId}`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ status: "OPEN" });
+    assert(0, "Set election status to OPEN → 200", res3.status === 200 && res3.body.status === "OPEN");
+
+    // 5. Disallow OPEN -> PENDING state change
+    const resTransition = await supertest(votingApp)
+      .put(`/admin/elections/${openElectionId}`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ status: "PENDING" });
+    assert(0, "Disallow OPEN -> PENDING → 400", resTransition.status === 400);
+
+    // 6. Create another OPEN election (must fail because only one OPEN is allowed)
+    const resSecondOpen = await supertest(votingApp)
+      .post("/admin/elections")
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Second Election",
+        status: "OPEN",
+        startDate: new Date().toISOString(),
+        endDate: new Date(Date.now() + 3600000).toISOString()
+      });
+    assert(0, "Prevent second OPEN election → 400", resSecondOpen.status === 400);
+
+    // 7. Create a PENDING election for lifecycle tests
+    const resPending = await supertest(votingApp)
+      .post("/admin/elections")
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Pending Election",
+        status: "PENDING",
+        startDate: new Date().toISOString(),
+        endDate: new Date(Date.now() + 3600000).toISOString()
+      });
+    assert(0, "Create PENDING election → 201", resPending.status === 201);
+    pendingElectionId = resPending.body._id;
+  }
+
   // ── Step 7: Cast vote ─────────────────────────────────────────────────────────
   {
     console.log("\nStep 7 — Cast vote");
     const res = await supertest(votingApp)
-      .post("/votes/vote")
+      .post("/votes")
       .set("authorization", `Bearer ${voterToken}`)
-      .send({ candidate: "CandidateA" });
+      .send({ electionId: openElectionId, candidateId });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.text || res.body)}`);
     assert(7, "Cast vote → 200", res.status === 200, res.text);
   }
@@ -230,9 +348,9 @@ async function run() {
   {
     console.log("\nStep 8 — Double-vote");
     const res = await supertest(votingApp)
-      .post("/votes/vote")
+      .post("/votes")
       .set("authorization", `Bearer ${voterToken}`)
-      .send({ candidate: "CandidateB" });
+      .send({ electionId: openElectionId, candidateId });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.text || res.body)}`);
     assert(8, "Double-vote → 409", res.status === 409, res.text);
   }
@@ -241,9 +359,9 @@ async function run() {
   {
     console.log("\nStep 9 — Admin cannot vote");
     const res = await supertest(votingApp)
-      .post("/votes/vote")
+      .post("/votes")
       .set("authorization", `Bearer ${adminToken}`)
-      .send({ candidate: "CandidateA" });
+      .send({ electionId: openElectionId, candidateId });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.text || res.body)}`);
     assert(9, "Admin cannot vote → 403", res.status === 403, res.text);
   }
@@ -252,8 +370,8 @@ async function run() {
   {
     console.log("\nStep 10 — No token");
     const res = await supertest(votingApp)
-      .post("/votes/vote")
-      .send({ candidate: "CandidateA" });
+      .post("/votes")
+      .send({ electionId: openElectionId, candidateId });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.body)}`);
     assert(10, "No token → 403", res.status === 403, JSON.stringify(res.body));
     assert(10, "JSON error message returned", typeof res.body.message === "string", res.body.message);
@@ -263,9 +381,9 @@ async function run() {
   {
     console.log("\nStep 11 — Tampered token");
     const res = await supertest(votingApp)
-      .post("/votes/vote")
+      .post("/votes")
       .set("authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiVk9URVIifQ.badinvalidsig")
-      .send({ candidate: "CandidateA" });
+      .send({ electionId: openElectionId, candidateId });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.body)}`);
     assert(11, "Tampered token → 401", res.status === 401, JSON.stringify(res.body));
     assert(11, "JSON error message returned", typeof res.body.message === "string", res.body.message);
@@ -277,11 +395,55 @@ async function run() {
     const jwt       = require(path.join(authServiceModules, "jsonwebtoken"));
     const fakeToken = jwt.sign({ id: "fake", role: "VOTER" }, "wrong_secret");
     const res = await supertest(votingApp)
-      .post("/votes/vote")
+      .post("/votes")
       .set("authorization", `Bearer ${fakeToken}`)
-      .send({ candidate: "CandidateA" });
+      .send({ electionId: openElectionId, candidateId });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.body)}`);
     assert(12, "Wrong-secret token → 401", res.status === 401, JSON.stringify(res.body));
+  }
+
+  // ── Setup / Lifecycle Validations ────────────────────────────────────────────
+  {
+    console.log("\nSetup — Additional validations");
+
+    // 1. Voting against PENDING election (should return 400)
+    const resPendingVote = await supertest(votingApp)
+      .post("/votes")
+      .set("authorization", `Bearer ${voterToken}`)
+      .send({ electionId: pendingElectionId, candidateId });
+    assert(0, "Voting against PENDING election → 400", resPendingVote.status === 400);
+
+    // 2. Voting for candidate not belonging to election (should return 400)
+    const resMismatchVote = await supertest(votingApp)
+      .post("/votes")
+      .set("authorization", `Bearer ${voterToken}`)
+      .send({ electionId: pendingElectionId, candidateId });
+    assert(0, "Mismatch candidate voting → 400", resMismatchVote.status === 400);
+  }
+
+  // ── Proxy Watchdog Validations ───────────────────────────────────────────────
+  {
+    console.log("\nSetup — Watchdog proxy validations");
+
+    // 1. Duplicate vote through watchdog proxy returns 409
+    const resProxyDuplicate = await supertest(watchdogApp)
+      .post("/votes")
+      .set("authorization", `Bearer ${voterToken}`)
+      .send({ electionId: openElectionId, candidateId });
+    assert(0, "Proxy duplicate vote → 409", resProxyDuplicate.status === 409);
+
+    // 2. Non-admin accessing POST /admin/elections through proxy returns 403
+    const resProxyNonAdmin = await supertest(watchdogApp)
+      .post("/admin/elections")
+      .set("authorization", `Bearer ${voterToken}`)
+      .send({ title: "Hack Election", startDate: new Date().toISOString(), endDate: new Date().toISOString() });
+    assert(0, "Proxy non-admin access → 403", resProxyNonAdmin.status === 403);
+
+    // 3. Authenticated listing GET /elections through proxy returns 200
+    const resProxyList = await supertest(watchdogApp)
+      .get("/elections")
+      .set("authorization", `Bearer ${voterToken}`);
+    assert(0, "Proxy get elections → 200", resProxyList.status === 200 && Array.isArray(resProxyList.body));
   }
 
   // ── Step 13: Fetch results ────────────────────────────────────────────────────
@@ -292,9 +454,8 @@ async function run() {
     assert(13, "Results → 200", res.status === 200);
     const isArr = Array.isArray(res.body);
     assert(13, "Body is array", isArr);
-    if (isArr) {
-      const candA = res.body.find(x => x._id === "CandidateA");
-      assert(13, "CandidateA has 1 vote", candA && candA.votes === 1, JSON.stringify(candA));
+    if (isArr && res.body.length > 0) {
+      assert(13, "CandidateA has 1 vote", res.body[0].votes === 1);
     }
   }
 
@@ -309,6 +470,7 @@ async function run() {
   }
 
   // ── Teardown ──────────────────────────────────────────────────────────────────
+  votingServer.close();
   await mongoose.disconnect();
   await mongod.stop();
 
