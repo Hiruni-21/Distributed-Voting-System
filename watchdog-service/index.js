@@ -29,16 +29,27 @@ setInterval(async () => {
   }
 }, 5000);
 
-// Proxy vote requests
-app.post("/votes/vote", async (req, res, next) => {
+// Wildcard proxy routing to the active server node (Primary/Backup)
+app.all(["/elections", "/elections/*", "/admin", "/admin/*", "/votes", "/votes/*"], async (req, res, next) => {
   try {
-    const response = await axios.post(
-      `${activeServer}/votes/vote`,
-      req.body,
-      { headers: req.headers }
-    );
-    res.send(response.data);
+    // Strip problematic headers that could interfere with downstream parsing or connections
+    const { host, "content-length": _cl, connection, ...forwardHeaders } = req.headers;
+
+    const response = await axios({
+      method: req.method,
+      url: `${activeServer}${req.originalUrl}`,
+      data: req.body,
+      headers: forwardHeaders,
+      timeout: 5000,
+    });
+    res.status(response.status).send(response.data);
   } catch (err) {
+    if (err.response) {
+      // Active server responded, just with a non-2xx status — pass it through as-is (e.g. 409, 403)
+      return res.status(err.response.status).send(err.response.data);
+    }
+    // No response at all — active server is unreachable, let error middleware
+    // return a proper 500/503
     next(err);
   }
 });
