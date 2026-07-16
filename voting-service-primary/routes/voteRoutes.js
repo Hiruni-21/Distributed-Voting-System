@@ -1,6 +1,7 @@
 const express = require("express");
 const auth = require("../middleware/authMiddleware");
 const adminOnly = require("../middleware/adminOnly");
+const voterOnly = require("../middleware/voterOnly");
 
 const adminController = require("../controllers/adminController");
 const electionController = require("../controllers/electionController");
@@ -23,9 +24,9 @@ router.get("/elections/:id", auth, electionController.getElectionById);
 router.get("/elections/:id/candidates", auth, electionController.getCandidates);
 
 // --- Voting Route Definitions ---
-router.post("/votes", auth, voteController.castVote);
+router.post("/votes", auth, voterOnly, voteController.castVote);
 
 // DEPRECATED: remove once frontend Vote.jsx is migrated to POST /votes with { electionId, candidateId }
-router.post("/votes/vote", auth, voteController.castVote);
+router.post("/votes/vote", auth, voterOnly, voteController.castVote);
 
 module.exports = router;
