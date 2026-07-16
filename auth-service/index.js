@@ -2,6 +2,7 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
 const authRoutes = require("./routes/authRoutes");
 
 const app = express();
@@ -16,6 +17,26 @@ app.use(cors({
 }));
 
 app.use(express.json());
+
+// Rate limiters — applied per route so /health is unaffected
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many login attempts. Please try again in 15 minutes." },
+});
+
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many registration attempts. Please try again in 1 hour." },
+});
+
+app.use("/auth/login", loginLimiter);
+app.use("/auth/register", registerLimiter);
 app.use("/auth", authRoutes);
 
 // Liveness probe
