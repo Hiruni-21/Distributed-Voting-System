@@ -22,7 +22,7 @@ setInterval(async () => {
 }, 5000);
 
 // Proxy vote requests
-app.post("/votes/vote", async (req, res) => {
+app.post("/votes/vote", async (req, res, next) => {
   try {
     const response = await axios.post(
       `${activeServer}/votes/vote`,
@@ -31,8 +31,16 @@ app.post("/votes/vote", async (req, res) => {
     );
     res.send(response.data);
   } catch (err) {
-    res.status(500).send("All voting servers are unavailable");
+    next(err);
   }
+});
+
+// Centralized error handler — must be last
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  console.error(`[${new Date().toISOString()}] ERROR ${req.method} ${req.path}:`, err.message);
+  const status = err.status || err.statusCode || 500;
+  res.status(status).json({ message: err.message || "Internal server error" });
 });
 
 app.listen(6000, () => {
