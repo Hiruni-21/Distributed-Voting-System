@@ -4,7 +4,7 @@ export const login = (data) => axios.post("/auth/login", data);
 
 export const vote = (data, token) =>
   axios.post("/votes/vote", data, {
-    headers: { Authorization: token },
+    headers: { Authorization: `Bearer ${token}` },
   });
 
 export const getResults = () => axios.get("/api/results");
