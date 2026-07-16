@@ -220,7 +220,7 @@ async function run() {
     console.log("\nStep 7 — Cast vote");
     const res = await supertest(votingApp)
       .post("/votes/vote")
-      .set("authorization", voterToken)
+      .set("authorization", `Bearer ${voterToken}`)
       .send({ candidate: "CandidateA" });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.text || res.body)}`);
     assert(7, "Cast vote → 200", res.status === 200, res.text);
@@ -231,7 +231,7 @@ async function run() {
     console.log("\nStep 8 — Double-vote");
     const res = await supertest(votingApp)
       .post("/votes/vote")
-      .set("authorization", voterToken)
+      .set("authorization", `Bearer ${voterToken}`)
       .send({ candidate: "CandidateB" });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.text || res.body)}`);
     assert(8, "Double-vote → 409", res.status === 409, res.text);
@@ -242,7 +242,7 @@ async function run() {
     console.log("\nStep 9 — Admin cannot vote");
     const res = await supertest(votingApp)
       .post("/votes/vote")
-      .set("authorization", adminToken)
+      .set("authorization", `Bearer ${adminToken}`)
       .send({ candidate: "CandidateA" });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.text || res.body)}`);
     assert(9, "Admin cannot vote → 403", res.status === 403, res.text);
@@ -264,7 +264,7 @@ async function run() {
     console.log("\nStep 11 — Tampered token");
     const res = await supertest(votingApp)
       .post("/votes/vote")
-      .set("authorization", "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiVk9URVIifQ.badinvalidsig")
+      .set("authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiVk9URVIifQ.badinvalidsig")
       .send({ candidate: "CandidateA" });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.body)}`);
     assert(11, "Tampered token → 401", res.status === 401, JSON.stringify(res.body));
@@ -278,7 +278,7 @@ async function run() {
     const fakeToken = jwt.sign({ id: "fake", role: "VOTER" }, "wrong_secret");
     const res = await supertest(votingApp)
       .post("/votes/vote")
-      .set("authorization", fakeToken)
+      .set("authorization", `Bearer ${fakeToken}`)
       .send({ candidate: "CandidateA" });
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.body)}`);
     assert(12, "Wrong-secret token → 401", res.status === 401, JSON.stringify(res.body));
