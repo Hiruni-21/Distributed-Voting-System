@@ -31,7 +31,7 @@ function App() {
       <Routes>
         {role === "ADMIN" && <Route path="/" element={<AdminPanel token={token} />} />}
         {role === "VOTER" && <Route path="/" element={<Vote token={token} />} />}
-        <Route path="/results" element={<Result />} />
+        <Route path="/results" element={<Result token={token} />} />
       </Routes>
     </Router>
   );
