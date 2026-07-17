@@ -74,6 +74,16 @@ function deduplicateModels() {
   const resultVote  = path.resolve(__dirname, "../result-service/models/Vote.js");
   require(primaryVote);  // registers "Vote" model
   require.cache[resultVote] = require.cache[primaryVote];  // no-op re-register
+
+  const primaryElection = path.resolve(__dirname, "../voting-service-primary/models/Election.js");
+  const resultElection  = path.resolve(__dirname, "../result-service/models/Election.js");
+  require(primaryElection);
+  require.cache[resultElection] = require.cache[primaryElection];
+
+  const primaryCandidate = path.resolve(__dirname, "../voting-service-primary/models/Candidate.js");
+  const resultCandidate  = path.resolve(__dirname, "../result-service/models/Candidate.js");
+  require(primaryCandidate);
+  require.cache[resultCandidate] = require.cache[primaryCandidate];
 }
 
 // ── Build real Express apps by requiring actual source files ───────────────────
@@ -97,7 +107,7 @@ function buildResultApp() {
   const app = express();
   app.use(express.json());
   const resultRoutes = require(path.resolve(__dirname, "../result-service/routes/resultRoutes.js"));
-  app.use("/api", resultRoutes);
+  app.use("/", resultRoutes);
   return app;
 }
 
@@ -449,14 +459,175 @@ async function run() {
   // ── Step 13: Fetch results ────────────────────────────────────────────────────
   {
     console.log("\nStep 13 — Fetch results");
-    const res = await supertest(resultApp).get("/api/results");
+    // Close the election first so it is included in GET /api/results
+    await supertest(votingApp)
+      .put(`/admin/elections/${openElectionId}`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ status: "CLOSED" });
+
+    const res = await supertest(resultApp)
+      .get("/api/results")
+      .set("authorization", `Bearer ${voterToken}`);
     console.log(`  Status: ${res.status}   Body: ${JSON.stringify(res.body)}`);
     assert(13, "Results → 200", res.status === 200);
     const isArr = Array.isArray(res.body);
     assert(13, "Body is array", isArr);
     if (isArr && res.body.length > 0) {
-      assert(13, "CandidateA has 1 vote", res.body[0].votes === 1);
+      assert(13, "CandidateA has 1 vote", res.body[0].results[0].votes === 1);
     }
+  }
+
+  // ── Step 15: Rich Results Aggregation Corner Cases & Auth ─────────────────────
+  {
+    console.log("\nStep 15 — Rich Results Aggregation Corner Cases & Auth");
+
+    // 1. Auth required for results lookup (returns 403 / 401)
+    const resAuth = await supertest(resultApp)
+      .get(`/results/${openElectionId}`);
+    assert(15, "Auth check - no token → 403", resAuth.status === 403);
+
+    // 2. Zero votes cast
+    const resZeroElec = await supertest(votingApp)
+      .post("/admin/elections")
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Zero Vote Election",
+        startDate: new Date().toISOString(),
+        endDate: new Date(Date.now() + 3600000).toISOString(),
+        status: "PENDING"
+      });
+    const zeroElecId = resZeroElec.body._id;
+
+    const resCandZero = await supertest(votingApp)
+      .post(`/admin/elections/${zeroElecId}/candidates`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ name: "CandidateZero" });
+    const candZeroId = resCandZero.body._id;
+
+    // Open it
+    await supertest(votingApp)
+      .put(`/admin/elections/${zeroElecId}`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ status: "OPEN" });
+
+    // Fetch results
+    const resZeroResults = await supertest(resultApp)
+      .get(`/results/${zeroElecId}`)
+      .set("authorization", `Bearer ${voterToken}`);
+    assert(15, "Zero votes - totalVotes: 0", resZeroResults.body.totalVotes === 0);
+    assert(15, "Zero votes - winner: null", resZeroResults.body.winner === null);
+    assert(15, "Zero votes - isTie: false", resZeroResults.body.isTie === false);
+    assert(15, "Zero votes - percentage: 0", resZeroResults.body.results[0].percentage === 0);
+
+    // 3. Clear winner scenario
+    // Close the zero vote election first
+    await supertest(votingApp)
+      .put(`/admin/elections/${zeroElecId}`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ status: "CLOSED" });
+
+    const resWinnerElec = await supertest(votingApp)
+      .post("/admin/elections")
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Winner Election",
+        startDate: new Date().toISOString(),
+        endDate: new Date(Date.now() + 3600000).toISOString(),
+        status: "PENDING"
+      });
+    const winnerElecId = resWinnerElec.body._id;
+
+    const candW1 = (await supertest(votingApp)
+      .post(`/admin/elections/${winnerElecId}/candidates`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ name: "Winner1" })).body._id;
+
+    const candW2 = (await supertest(votingApp)
+      .post(`/admin/elections/${winnerElecId}/candidates`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ name: "Winner2" })).body._id;
+
+    await supertest(votingApp)
+      .put(`/admin/elections/${winnerElecId}`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ status: "OPEN" });
+
+    // Seed votes directly via Mongoose (3 votes for Winner1, 1 vote for Winner2)
+    const VoteModel = mongoose.model("Vote");
+    await VoteModel.create([
+      { voterId: "v1", electionId: winnerElecId, candidateId: candW1 },
+      { voterId: "v2", electionId: winnerElecId, candidateId: candW1 },
+      { voterId: "v3", electionId: winnerElecId, candidateId: candW1 },
+      { voterId: "v4", electionId: winnerElecId, candidateId: candW2 }
+    ]);
+
+    const resWinner = await supertest(resultApp)
+      .get(`/results/${winnerElecId}`)
+      .set("authorization", `Bearer ${voterToken}`);
+    assert(15, "Clear Winner - totalVotes: 4", resWinner.body.totalVotes === 4);
+    assert(15, "Clear Winner - winner: Winner1", resWinner.body.winner === "Winner1");
+    assert(15, "Clear Winner - percentages correctly mapped", 
+      resWinner.body.results.find(r => r.candidate.name === "Winner1").percentage === 75 &&
+      resWinner.body.results.find(r => r.candidate.name === "Winner2").percentage === 25
+    );
+
+    // 4. Tie Scenario
+    // Close the Winner Election first
+    await supertest(votingApp)
+      .put(`/admin/elections/${winnerElecId}`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ status: "CLOSED" });
+
+    const resTieElec = await supertest(votingApp)
+      .post("/admin/elections")
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Tie Election",
+        startDate: new Date().toISOString(),
+        endDate: new Date(Date.now() + 3600000).toISOString(),
+        status: "PENDING"
+      });
+    const tieElecId = resTieElec.body._id;
+
+    const candT1 = (await supertest(votingApp)
+      .post(`/admin/elections/${tieElecId}/candidates`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ name: "Tie1" })).body._id;
+
+    const candT2 = (await supertest(votingApp)
+      .post(`/admin/elections/${tieElecId}/candidates`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ name: "Tie2" })).body._id;
+
+    await supertest(votingApp)
+      .put(`/admin/elections/${tieElecId}`)
+      .set("authorization", `Bearer ${adminToken}`)
+      .send({ status: "OPEN" });
+
+    // Seed 2 votes for Tie1 and 2 votes for Tie2
+    await VoteModel.create([
+      { voterId: "v5", electionId: tieElecId, candidateId: candT1 },
+      { voterId: "v6", electionId: tieElecId, candidateId: candT1 },
+      { voterId: "v7", electionId: tieElecId, candidateId: candT2 },
+      { voterId: "v8", electionId: tieElecId, candidateId: candT2 }
+    ]);
+
+    const resTie = await supertest(resultApp)
+      .get(`/results/${tieElecId}`)
+      .set("authorization", `Bearer ${voterToken}`);
+    assert(15, "Tie - winner: null", resTie.body.winner === null);
+    assert(15, "Tie - isTie: true", resTie.body.isTie === true);
+    assert(15, "Tie - tiedCandidates listed", resTie.body.tiedCandidates.includes("Tie1") && resTie.body.tiedCandidates.includes("Tie2"));
+
+    // 5. Unattributed Votes Scenario
+    // Delete candidate Tie1 from database to orphan its votes
+    await mongoose.model("Candidate").deleteOne({ _id: candT1 });
+
+    const resUnattrib = await supertest(resultApp)
+      .get(`/results/${tieElecId}`)
+      .set("authorization", `Bearer ${voterToken}`);
+    assert(15, "Orphaned votes - unattributedVotes: 2", resUnattrib.body.unattributedVotes === 2);
+    assert(15, "Orphaned votes - totalVotes: 4", resUnattrib.body.totalVotes === 4);
   }
 
   // ── Step 14: Missing body fields → 400 ───────────────────────────────────────
