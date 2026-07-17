@@ -1,25 +1,49 @@
 import { useState, useEffect } from "react";
-import { getElections, createElection, updateElection, deleteElection } from "../services/api";
+import { 
+  getElections, 
+  createElection, 
+  updateElection, 
+  deleteElection,
+  getCandidates,
+  createCandidate,
+  updateCandidate,
+  deleteCandidate
+} from "../services/api";
 
 export default function AdminPanel({ token }) {
+  const [view, setView] = useState("elections"); // "elections" | "candidates"
   const [elections, setElections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  // Form states
+  // Election Form states
   const [editingElection, setEditingElection] = useState(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
 
+  // Candidate states
+  const [selectedElection, setSelectedElection] = useState(null);
+  const [candidates, setCandidates] = useState([]);
+  const [candidatesLoading, setCandidatesLoading] = useState(false);
+  const [candidateError, setCandidateError] = useState("");
+  const [candidateSuccess, setCandidateSuccess] = useState("");
+
+  // Candidate Form states
+  const [editingCandidate, setEditingCandidate] = useState(null);
+  const [candidateName, setCandidateName] = useState("");
+  const [candidateParty, setCandidateParty] = useState("");
+  const [candidateSymbol, setCandidateSymbol] = useState("");
+  const [candidateDescription, setCandidateDescription] = useState("");
+  const [candidatePhoto, setCandidatePhoto] = useState("");
+
   const fetchElections = async () => {
     setLoading(true);
     setError("");
     try {
       const res = await getElections(token);
-      // Sort elections so newer/active ones show first
       const sorted = res.data.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
       setElections(sorted);
     } catch (err) {
@@ -116,6 +140,295 @@ export default function AdminPanel({ token }) {
     }
   };
 
+  // --- CANDIDATE MANAGEMENT HANDLERS ---
+  const fetchCandidates = async (electionId) => {
+    setCandidatesLoading(true);
+    setCandidateError("");
+    try {
+      const res = await getCandidates(electionId, token);
+      setCandidates(res.data);
+    } catch (err) {
+      setCandidateError("Failed to load candidates.");
+    } finally {
+      setCandidatesLoading(false);
+    }
+  };
+
+  const handleSelectElectionForCandidates = (election) => {
+    setSelectedElection(election);
+    setView("candidates");
+    fetchCandidates(election._id);
+    resetCandidateForm();
+    setCandidateError("");
+    setCandidateSuccess("");
+  };
+
+  const resetCandidateForm = () => {
+    setEditingCandidate(null);
+    setCandidateName("");
+    setCandidateParty("");
+    setCandidateSymbol("");
+    setCandidateDescription("");
+    setCandidatePhoto("");
+  };
+
+  const handleCandidateSubmit = async (e) => {
+    e.preventDefault();
+    setCandidateError("");
+    setCandidateSuccess("");
+
+    if (!candidateName.trim()) {
+      setCandidateError("Candidate Name is a required field.");
+      return;
+    }
+
+    try {
+      const payload = {
+        name: candidateName.trim(),
+        party: candidateParty.trim(),
+        symbol: candidateSymbol.trim(),
+        description: candidateDescription.trim(),
+        photo: candidatePhoto.trim(),
+      };
+
+      if (editingCandidate) {
+        await updateCandidate(editingCandidate._id, payload, token);
+        setCandidateSuccess("Candidate updated successfully.");
+      } else {
+        await createCandidate(selectedElection._id, payload, token);
+        setCandidateSuccess("Candidate added successfully.");
+      }
+      resetCandidateForm();
+      fetchCandidates(selectedElection._id);
+    } catch (err) {
+      setCandidateError(err.response?.data?.message || "Failed to save candidate. Please verify fields.");
+    }
+  };
+
+  const handleCandidateEdit = (cand) => {
+    setCandidateError("");
+    setCandidateSuccess("");
+    setEditingCandidate(cand);
+    setCandidateName(cand.name);
+    setCandidateParty(cand.party || "");
+    setCandidateSymbol(cand.symbol || "");
+    setCandidateDescription(cand.description || "");
+    setCandidatePhoto(cand.photo || "");
+  };
+
+  const handleCandidateDelete = async (candId) => {
+    if (!window.confirm("Are you sure you want to delete this candidate?")) return;
+    setCandidateError("");
+    setCandidateSuccess("");
+    try {
+      await deleteCandidate(candId, token);
+      setCandidateSuccess("Candidate deleted successfully.");
+      fetchCandidates(selectedElection._id);
+    } catch (err) {
+      setCandidateError(err.response?.data?.message || "Failed to delete candidate.");
+    }
+  };
+
+  // --- RENDERING SUB-VIEWS ---
+  if (view === "candidates" && selectedElection) {
+    const isPending = selectedElection.status === "PENDING";
+    return (
+      <div style={styles.container}>
+        <div style={styles.candidateHeaderRow}>
+          <button 
+            onClick={() => { setView("elections"); fetchElections(); }} 
+            style={styles.backBtn}
+          >
+            &larr; Back to Elections
+          </button>
+          <span style={styles.breadcrumb}>Elections / {selectedElection.title} / Candidates</span>
+        </div>
+
+        <h2 style={styles.header}>Candidate Management</h2>
+        <p style={styles.subheader}>
+          Election Status: 
+          <span style={{
+            ...styles.badge,
+            ...(selectedElection.status === "PENDING" ? styles.badgePending : {}),
+            ...(selectedElection.status === "OPEN" ? styles.badgeOpen : {}),
+            ...(selectedElection.status === "CLOSED" ? styles.badgeClosed : {}),
+            marginLeft: "8px"
+          }}>
+            {selectedElection.status}
+          </span>
+        </p>
+
+        {/* Alerts */}
+        {candidateError && <div role="alert" style={styles.errorAlert}>{candidateError}</div>}
+        {candidateSuccess && <div role="status" style={styles.successAlert}>{candidateSuccess}</div>}
+
+        {!isPending && (
+          <div style={styles.warningBanner}>
+            <strong>Notice:</strong> Candidates can only be created, edited, or deleted while the election is in the <strong>PENDING</strong> stage. Since this election is currently <strong>{selectedElection.status}</strong>, all modification controls are disabled.
+          </div>
+        )}
+
+        <div style={styles.layout}>
+          {/* Left: Candidates List */}
+          <div style={styles.listSection}>
+            <h3 style={styles.sectionTitle}>Candidates List</h3>
+            {candidatesLoading ? (
+              <div style={styles.loader}>Loading candidates...</div>
+            ) : candidates.length === 0 ? (
+              <div style={styles.emptyState}>No candidates have been registered for this election.</div>
+            ) : (
+              <div style={styles.tableWrapper}>
+                <table style={styles.table}>
+                  <thead>
+                    <tr style={styles.tr}>
+                      <th style={styles.th}>Photo / Symbol</th>
+                      <th style={styles.th}>Candidate Information</th>
+                      <th style={styles.th}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {candidates.map((cand) => (
+                      <tr key={cand._id} style={styles.tableRow}>
+                        <td style={styles.td}>
+                          <div style={styles.candidateBadgeRow}>
+                            {cand.photo ? (
+                              <img src={cand.photo} alt={cand.name} style={styles.smallPhoto} />
+                            ) : (
+                              <div style={styles.smallPhotoPlaceholder}>
+                                {cand.name.charAt(0)}
+                              </div>
+                            )}
+                            {cand.symbol && <span style={styles.symbolBadge}>Symbol: {cand.symbol}</span>}
+                          </div>
+                        </td>
+                        <td style={styles.td}>
+                          <strong>{cand.name}</strong>
+                          {cand.party && <p style={styles.tableParty}>Party: {cand.party}</p>}
+                          {cand.description && <p style={styles.tableDesc}>{cand.description}</p>}
+                        </td>
+                        <td style={styles.td}>
+                          <div style={styles.actionRow}>
+                            <button
+                              onClick={() => handleCandidateEdit(cand)}
+                              disabled={!isPending}
+                              style={{
+                                ...styles.editBtn,
+                                ...(!isPending ? styles.disabledActionBtn : {})
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              onClick={() => handleCandidateDelete(cand._id)}
+                              disabled={!isPending}
+                              style={{
+                                ...styles.deleteBtn,
+                                ...(!isPending ? styles.disabledActionBtn : {})
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Candidate Form */}
+          <div style={styles.formSection}>
+            <h3 style={styles.sectionTitle}>
+              {editingCandidate ? "Edit Candidate" : "Add New Candidate"}
+            </h3>
+            {isPending ? (
+              <form onSubmit={handleCandidateSubmit} style={styles.form}>
+                <div style={styles.formGroup}>
+                  <label htmlFor="cand-name" style={styles.label}>Candidate Name *</label>
+                  <input
+                    id="cand-name"
+                    type="text"
+                    value={candidateName}
+                    onChange={(e) => setCandidateName(e.target.value)}
+                    placeholder="e.g. Jane Doe"
+                    style={styles.input}
+                    required
+                  />
+                </div>
+
+                <div style={styles.formGroup}>
+                  <label htmlFor="cand-party" style={styles.label}>Political Party</label>
+                  <input
+                    id="cand-party"
+                    type="text"
+                    value={candidateParty}
+                    onChange={(e) => setCandidateParty(e.target.value)}
+                    placeholder="e.g. Independent"
+                    style={styles.input}
+                  />
+                </div>
+
+                <div style={styles.formGroup}>
+                  <label htmlFor="cand-symbol" style={styles.label}>Symbol</label>
+                  <input
+                    id="cand-symbol"
+                    type="text"
+                    value={candidateSymbol}
+                    onChange={(e) => setCandidateSymbol(e.target.value)}
+                    placeholder="e.g. Star, Sun"
+                    style={styles.input}
+                  />
+                </div>
+
+                <div style={styles.formGroup}>
+                  <label htmlFor="cand-photo" style={styles.label}>Photo URL</label>
+                  <input
+                    id="cand-photo"
+                    type="text"
+                    value={candidatePhoto}
+                    onChange={(e) => setCandidatePhoto(e.target.value)}
+                    placeholder="e.g. https://example.com/photo.png"
+                    style={styles.input}
+                  />
+                </div>
+
+                <div style={styles.formGroup}>
+                  <label htmlFor="cand-desc" style={styles.label}>Description / Manifesto</label>
+                  <textarea
+                    id="cand-desc"
+                    value={candidateDescription}
+                    onChange={(e) => setCandidateDescription(e.target.value)}
+                    placeholder="Candidate bio or summary of values..."
+                    style={styles.textarea}
+                    rows={4}
+                  />
+                </div>
+
+                <div style={styles.formActions}>
+                  <button type="submit" style={styles.submitBtn}>
+                    {editingCandidate ? "Save Candidate" : "Add Candidate"}
+                  </button>
+                  {editingCandidate && (
+                    <button type="button" onClick={resetCandidateForm} style={styles.cancelBtn}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+            ) : (
+              <div style={styles.lockedState}>
+                <p>Form locked.</p>
+                <p style={styles.lockedStateSub}>You cannot add or edit candidates when election status is not PENDING.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={styles.container}>
       <h2 style={styles.header}>Admin Control Panel</h2>
@@ -170,6 +483,12 @@ export default function AdminPanel({ token }) {
                         </td>
                         <td style={styles.td}>
                           <div style={styles.actionRow}>
+                            <button
+                              onClick={() => handleSelectElectionForCandidates(elec)}
+                              style={styles.candidatesBtn}
+                            >
+                              Candidates
+                            </button>
                             {isPending && (
                               <>
                                 <button
@@ -448,6 +767,16 @@ const styles = {
     fontSize: "0.85rem",
     fontWeight: "600",
   },
+  candidatesBtn: {
+    padding: "6px 12px",
+    backgroundColor: "#17a2b8",
+    color: "#fff",
+    border: "none",
+    borderRadius: "4px",
+    cursor: "pointer",
+    fontSize: "0.85rem",
+    fontWeight: "600",
+  },
   finalText: {
     color: "#6c757d",
     fontSize: "0.85rem",
@@ -527,5 +856,91 @@ const styles = {
     color: "#155724",
     borderRadius: "4px",
     marginBottom: "20px",
+  },
+  candidateHeaderRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "16px",
+    marginBottom: "24px",
+  },
+  backBtn: {
+    padding: "8px 16px",
+    backgroundColor: "#6c757d",
+    color: "#fff",
+    border: "none",
+    borderRadius: "4px",
+    cursor: "pointer",
+    fontWeight: "600",
+  },
+  breadcrumb: {
+    fontSize: "1rem",
+    color: "#6c757d",
+    fontWeight: "500",
+  },
+  warningBanner: {
+    padding: "16px",
+    backgroundColor: "#fff3cd",
+    border: "1px solid #ffeeba",
+    color: "#856404",
+    borderRadius: "8px",
+    marginBottom: "24px",
+    fontSize: "0.95rem",
+    lineHeight: "1.5",
+  },
+  candidateBadgeRow: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    alignItems: "center",
+  },
+  smallPhoto: {
+    width: "50px",
+    height: "50px",
+    borderRadius: "50%",
+    objectFit: "cover",
+  },
+  smallPhotoPlaceholder: {
+    width: "50px",
+    height: "50px",
+    borderRadius: "50%",
+    backgroundColor: "#e0e0e0",
+    color: "#555",
+    fontSize: "1.2rem",
+    fontWeight: "bold",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  symbolBadge: {
+    backgroundColor: "#e9ecef",
+    color: "#495057",
+    padding: "2px 6px",
+    borderRadius: "4px",
+    fontSize: "0.75rem",
+    fontWeight: "500",
+  },
+  tableParty: {
+    margin: "4px 0 0 0",
+    fontSize: "0.85rem",
+    color: "#495057",
+    fontWeight: "500",
+  },
+  disabledActionBtn: {
+    backgroundColor: "#ced4da",
+    color: "#6c757d",
+    cursor: "not-allowed",
+  },
+  lockedState: {
+    padding: "30px 20px",
+    border: "1px dashed #ced4da",
+    borderRadius: "8px",
+    textAlign: "center",
+    backgroundColor: "#f8f9fa",
+    color: "#6c757d",
+  },
+  lockedStateSub: {
+    fontSize: "0.85rem",
+    color: "#868e96",
+    marginTop: "8px",
   },
 };
