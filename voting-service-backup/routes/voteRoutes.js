@@ -1,30 +1,32 @@
 const express = require("express");
-const Vote = require("../models/Vote");
 const auth = require("../middleware/authMiddleware");
+const adminOnly = require("../middleware/adminOnly");
+const voterOnly = require("../middleware/voterOnly");
+
+const adminController = require("../controllers/adminController");
+const electionController = require("../controllers/electionController");
+const voteController = require("../controllers/voteController");
 
 const router = express.Router();
 
-router.post("/vote", auth, async (req, res) => {
-  try {
-    if (req.user.role !== "VOTER") {
-      return res.status(403).send("Only voters can vote");
-    }
+// --- Admin Elections & Candidates Route Definitions ---
+router.post("/admin/elections", auth, adminOnly, adminController.createElection);
+router.put("/admin/elections/:id", auth, adminOnly, adminController.updateElection);
+router.delete("/admin/elections/:id", auth, adminOnly, adminController.deleteElection);
 
-    const vote = new Vote({
-      voterId: req.user.id,
-      candidate: req.body.candidate
-    });
+router.post("/admin/elections/:id/candidates", auth, adminOnly, adminController.createCandidate);
+router.put("/admin/candidates/:id", auth, adminOnly, adminController.updateCandidate);
+router.delete("/admin/candidates/:id", auth, adminOnly, adminController.deleteCandidate);
 
-    await vote.save();
-    res.send("Vote cast successfully");
+// --- Authenticated Election & Candidate Read Route Definitions ---
+router.get("/elections", auth, electionController.getElections);
+router.get("/elections/:id", auth, electionController.getElectionById);
+router.get("/elections/:id/candidates", auth, electionController.getCandidates);
 
-  } catch (err) {
-    if (err.code === 11000) {
-      res.status(409).send("You have already voted");
-    } else {
-      res.status(500).send("Voting service error");
-    }
-  }
-});
+// --- Voting Route Definitions ---
+router.post("/votes", auth, voterOnly, voteController.castVote);
+
+// DEPRECATED: remove once frontend Vote.jsx is migrated to POST /votes with { electionId, candidateId }
+router.post("/votes/vote", auth, voterOnly, voteController.castVote);
 
 module.exports = router;
